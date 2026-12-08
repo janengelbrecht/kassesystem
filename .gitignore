@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------
+# CashRegisterPOS — filer der IKKE må komme på GitHub
+# ---------------------------------------------------------------
+
+# Byggeresultater (Lazarus / FPC)
+lib/
+backup/
+*.exe
+*.o
+*.ppu
+*.a
+*.or
+*.compiled
+*.dbg
+*.res
+CashRegisterPOS
+CashRegisterPOS.app/
+
+# Personlige IDE-indstillinger (vinduespositioner, åbne filer)
+*.lps
+
+# Tredjeparts-binærer: hentes fra officielle kilder (se README.md)
+*.dll
+*.so
+*.so.*
+*.dylib
+libs/
+tools/
+
+# ---- Runtime-data: indeholder salg, brugere og hemmeligheder ----
+# Databaser (salg, brugere, PIN-hashes, MobilePay-nøgler)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Certifikater og private nøgler (OCES3, HTTPS-scanner)
+certs/
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Krypterede backups og eksporter (regnskabsdata)
+backups/
+*.enc
+exports/
+
+# Heaptrace- og logfiler
+*.trc
+heap*.txt
+*.log
+
+# Interne arbejdsfiler til AI-assisteret udvikling (ikke en del af projektet)
+CLAUDE.md
+claude prompt.md
+sådan gør du.txt
+\## GUI-arkitektur (Obligatorisk).txt
+PROGRESS.md
+.claude/
+
+# Operativsystem / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.bak
+*~
+.vscode/
+.idea/

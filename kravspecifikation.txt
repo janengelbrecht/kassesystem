@@ -1,0 +1,875 @@
+================================================================================
+SYSTEM REQUIREMENTS SPECIFICATION (SRS)
+DOKUMENT-ID: SRS-POS-LZR-2026-V1.3
+STANDARD:    ISO/IEC/IEEE 29148 / IEEE 830 KOMPATIBEL
+PROJEKT:     MOBILT KASSE-, LAGER- OG REGNSKABSSYSTEM (LAZARUS / FREE PASCAL)
+MÅLPLATFORM: WINDOWS (WIN32/WIN64), LINUX (GTK2/QT5/QT6), MACOS (COCOA)
+================================================================================
+
+1. DOKUMENTKONTROL OG FORMÅL
+--------------------------------------------------------------------------------
+1.1 Formål og anvendelsesområde
+Dette dokument udgør den komplette, selvstændige og bindende tekniske
+systemspecifikation (Single Source of Truth) for udvikling af et offline-først
+kasse-, lager- og bogføringssystem i Free Pascal (FPC 3.2.2+) og Lazarus LCL.
+Enhver udvikler skal alene ud fra dette dokument kunne implementere, kompilere,
+verificere og idriftsætte hele applikationen uden eksterne specifikationer.
+
+1.2 Kravtypologi og nummereringskonvention (Sporbarheds-ID'er)
+Alle funktionelle og ikke-funktionelle krav er nummereret efter mønsteret:
+[KRAVTYPE]-[DOMÆNE]-[LØBENUMMER] (f.eks. FR-POS-001).
+
+Præfiks-oversigt:
+- ARK : Arkitektur, modularisering (filstørrelse), projektstruktur og OS-lag
+- DB  : Databasemodel, SQL-skema, indekser og integritets-triggers
+- FR  : Funktionelle krav (POS = Kasse, KIT = Køkken, INV = Lager,
+        ACC = Regnskab/Eksport, RPT = Bon-editor, Udskrift & Kundedisplay,
+        PAY = Betaling/MobilePay, NET = Lokal HTTP/HTTPS-server,
+        DEM = Demo-mode, TEC = Teknikermenu & Systemtjek)
+- LEG : Lovgivning, Bogføringsloven, Kasseloven, SAF-T og OCES3-kryptografi
+- SEC : IT-sikkerhed, autentificering, adgangskontrol og krypteret backup
+- UI  : Brugergrænseflade, 100 % kodebaseret LCL, touch-ergonomi og layout
+- NFR : Ikke-funktionelle krav (ydeevne, pålidelighed og hukommelseshåndtering)
+
+1.3 Definitioner og domæneregler
+- Øre-aritmetik: Samtlige monetære beløb i kode og database skal repræsenteres
+  som eksakte heltal i øre (Int64 i Pascal / INTEGER i SQLite). Flydende tal
+  (Double/Single/Extended) er forbudt til monetære værdier og momsberegninger.
+- Dansk normaltid (CET / UTC+1): Alle tidsstempler i database, elektronisk
+  journal, kvitteringer og SAF-T XML skal gemmes og vises i dansk normaltid
+  (UTC+1 hele året uden sommertidsskift) i formatet ISO-8601
+  (YYYY-MM-DDTHH:NN:SS+01:00).
+- Terminal-ID præfiks: Enhver installation tildeles et unikt Terminal-ID (standard
+  "K1"). Alle fortløbende bonnumre, ordrenumre og Z-rapportnumre skal præfikses
+  med dette ID (f.eks. K1-0001, K1-#042, K1-Z104).
+
+
+2. SYSTEMARKITEKTUR, MODULARISERING OG KRYDSPLATFORM-STRUKTUR (ARK)
+--------------------------------------------------------------------------------
+[ARK-MOD-001] Maksimal filstørrelse og modulopdeling (.pas-filer)
+For at sikre høj læsbarhed, lav kobling og fejlfri AI-kodegenerering må ingen
+enkelt .pas-fil overstige 600 linjer kode (målområde: 300–550 linjer pr. unit).
+Hvis et funktionsområde overstiger 600 linjer, skal det opdeles i velafgrænsede
+under-units under /src/ (f.eks. adskilte units til CSV-eksport, Excel-eksport,
+SAF-T XML, Bon-editor/dithering, kundedisplay, selvtest samt særskilte
+UI-builders pr. fane).
+
+[ARK-SYS-001] Mappestruktur og modulære projektfiler
+Applikationen skal opbygges med følgende mappestruktur i projektroden (hver
+unit holdes under 600 linjer jf. [ARK-MOD-001]):
+- /CashRegisterPOS.lpi       (Lazarus projektfil med Win64, Linux og macOS targets)
+- /CashRegisterPOS.lpr       (Hovedprogramfil med Application.Initialize,
+                              Application.Scaled := True, --selftest og MainForm)
+- /src/uTypes.pas            (Domænetyper, enums, konstanter, records og
+                              DanishFormatSettings)
+- /src/uDatabase.pas         (SQLite3-forbindelse, DDL-skema, triggers og låse)
+- /src/uDatabaseOps.pas      (Transaktioner, lagertræk, kloning og demo-seeding)
+- /src/uSecurityAuth.pas     (Brugerstyring, PBKDF2, TOTP 2FA og QR-login)
+- /src/uCryptoOCES.pas       (SHA-256 kæde, PKCS#12 OCES3, OpenSSL 3 og backup)
+- /src/uBarcodeDecoder.pas   (QR- og Code-128 generator samt OS-capture/dekoder)
+- /src/uPaymentMobilePay.pas (MobilePay POS/AppSwitch klient og nød-fallback)
+- /src/uScannerServer.pas    (Indlejret TFPHttpServer HTTP/HTTPS mobilscanner)
+- /src/uReceiptDesigner.pas  (Bon-editor, Floyd-Steinberg dithering og låst kerne)
+- /src/uReceiptPrinter.pas   (ESC/POS raw/CUPS, A4 TPrinter og pengeskuffe)
+- /src/uCustomerDisplay.pas  (< 450 linjer: Krydsplatform kundedisplay til
+                              2x20 VFD/LCD via seriel/USB samt sekundær
+                              LCL-skærm TCustomerDisplayForm)
+- /src/uExportAccounting.pas (CSV-eksport til 6 systemer og "Tast-selv" oversigt)
+- /src/uExportReports.pas    (5-faneblades Excel-regnskab, SAF-T XML og OIOUBL)
+- /src/uSystemSelfTest.pas   (Automatiseret selvtest og diagnostikmotor)
+- /src/uTouchControls.pas    (Ejertegnede Cocoa/GTK2-sikre touch-knapper & numpad)
+- /src/uMainForm.pas         (Hovedvindue, topbjælke og fanestyring)
+- /src/uMainForm.lfm         (Minimal formfil uden komponentdeklarationer)
+- /src/uTabPOS.pas           (Fane 1: Kasse, parkering, delbetaling, retur, B2B)
+- /src/uTabKitchenCatalog.pas(Fane 2: Køkkenkø & Fane 3: Varer/Opskrifter)
+- /src/uTabStockZReport.pas  (Fane 4: Lager/Spild & Fane 5: X/Z-rapport/Mønttæller)
+- /src/uTabAccountingEdit.pas(Fane 6: Regnskab/SAF-T & Fane 7: Bon-editor)
+- /src/uTabSettingsTech.pas  (Fane 8: Indstillinger & Skjult Teknikermenu)
+- /data/                     (SQLite-database og isoleret demo-database)
+- /backups/                  (Krypterede sikkerhedskopier)
+- /exports/                  (CSV-, Excel-, SAF-T- og e-faktura-eksportfiler)
+- /certs/                    (OCES3 .p12/.pfx certifikater og lokale TLS-nøgler)
+
+[ARK-SYS-002] Afhængigheder og standardbiblioteker
+Systemet skal kompilere udelukkende mod Free Pascal 3.2.2+ standardunits og
+Lazarus LCL (sqlite3conn, sqldb, fphttpserver, fpjson, jsonparser, openssl,
+opensslsockets, sha1, md5, base64, Printers, IntfGraphics, FPImage, GraphType,
+LCLType, LCLIntf, LMessages, DateUtils, Process, Serial). Eksterne tredjeparts
+GUI-, seriel- eller regnearkspakker må ikke anvendes.
+
+[ARK-SYS-003] Krydsplatform-kompatibilitet, datarod og filrettigheder
+- Alle filstier skal sammensættes via IncludeTrailingPathDelimiter og PathDelim.
+- Skrivebeskyttet installationsmappe (Windows C:\Program Files\, macOS
+  /Applications/*.app eller read-only DMG): Ved opstart skal systemet undersøge,
+  om en lokal ./data/-mappe eksisterer og er skrivbar ved siden af eksekverbar fil
+  (portabel tilstand). Ellers skal systemet automatisk anvende brugerens OS-
+  konfigurationsmappe via GetAppConfigDir(False) (%LOCALAPPDATA%\CashRegisterPOS
+  på Windows, ~/.config/CashRegisterPOS på Linux, ~/Library/Application Support/
+  CashRegisterPOS på macOS) til undermapperne data/, backups/, exports/ og certs/.
+- Platformspecifikke API-kald til serielle porte (\\.\COMx vs. /dev/ttyUSB0 vs.
+  /dev/cu.*), filrettigheder (chmod 0600 på POSIX / ACL på Windows) og printer-
+  køer skal indkapsles i {$IFDEF WINDOWS}, {$IFDEF LINUX} og {$IFDEF DARWIN}.
+
+[ARK-SYS-004] Single-Writer SQLite-arkitektur og ikke-blokerende kø
+- Kun hovedapplikationen må åbne direkte forbindelse til SQLite-databasefilen.
+- Eksterne enheder (mobilscannere) må udelukkende kommunikere via HTTP/HTTPS
+  JSON-endpoints.
+- Indkomne scanninger må ikke kalde blokerende TThread.Synchronize (som kan
+  låse HTTP-tråden, hvis en modal dialog er åben på macOS/Windows), men skal
+  lægges i en trådsikker TThreadList FIFO-kø og signaleres til hovedtråden via
+  ikke-blokerende TThread.Queue.
+
+[ARK-SYS-005] Eksplicit dansk tal- og datoformatering (Locale-uafhængig)
+I src/uTypes.pas skal der oprettes en global, uforanderlig instans
+DanishFormatSettings: TFormatSettings med DecimalSeparator := ',',
+ThousandSeparator := #0 og DateSeparator := '-'. Samtlige CSV- og regnskabs-
+eksportfunktioner skal sende DanishFormatSettings eksplicit til FormatFloat og
+FormatDateTime, så engelsk OS-locale på Linux eller macOS aldrig eksporterer
+punktum som decimalseparator.
+
+
+3. DATATYPER OG DOMÆNEMODELLER (uTypes.pas)
+--------------------------------------------------------------------------------
+[ARK-TYP-001] Obligatoriske enumerationer
+Følgende typer skal deklareres eksakt i src/uTypes.pas:
+- TProductType = (ptStocked, ptRecipe, ptCombo);
+- TMovementType = (mtSale, mtRestock, mtWaste, mtStaff, mtCountAdjustment);
+- TJournalEventType = (jetSale, jetRefund, jetVoid, jetZReport, jetXReport,
+  jetCashIn, jetCashOut, jetDrawerOpen, jetTrainingSale, jetProformaPrint,
+  jetTimeAdjust);
+- TPaymentMethod = (pmCash, pmMobilePay, pmSplitCashMobilePay);
+- TUserRole = (rvVolunteer, rvManager, rvAdmin, rvTechnician);
+- TScreenContext = (scPOS, scKitchen, scCatalog, scInventory, scReconciliation,
+  scAccounting, scReceiptEditor, scSettings, scTechnician);
+- TPrinterMode = (pmThermal58mm, pmThermal80mm, pmStandardA4, pmNoneDigitalOnly);
+- TReceiptFontSize = (rfsSmall, rfsNormal, rfsLarge);
+- TCashDrawerMode = (cdmDisabled, cdmPrinterRJ11, cdmDirectUSB);
+- TCustomerDisplayMode = (cdmNone, cdmSerialVFD2x20, cdmSecondaryMonitor);
+- TCustomerDisplayProtocol = (cdpEscPosEpson, cdpCD5220);
+- TAccountingTarget = (atDineroPro, atDineroStarter, atBilly, atEconomic,
+  atNumina, atWebFinance, atDynaccount);
+- TOperatingMode = (omProduction, omTraining, omDemo);
+
+[ARK-TYP-002] Domænerecords og globale formateringskonstanter
+Følgende kerne-records skal deklareres i src/uTypes.pas:
+- TCartItem: ProductID: Int64; SKU, Name, Category: String; Qty: Double;
+  UnitPriceOre, DepositOre: Int64; VatRate: Double; AccountNo: Integer;
+  RequiresKitchen: Boolean; ModifiersText: String; ModifierPriceOre: Int64;
+  SelectedForReturn: Boolean;
+- TBuyerB2BInfo: IsB2B: Boolean; CompanyName, CVR: String;
+- TParkedCart: ParkID: String; ParkedAt: String; Note: String;
+  Items: array of TCartItem; BuyerInfo: TBuyerB2BInfo;
+- TReceiptLayoutConfig: TemplateID: Int64; TemplateName: String;
+  LogoFilePath: String; LogoDitherThreshold: Byte; LogoContrast: Integer;
+  HeaderText: String; FooterText: String; ReturnPolicyText: String;
+  PrintReturnBarcode: Boolean; CampaignQRData: String; CampaignQRText: String;
+  FontSize: TReceiptFontSize; LineSpacingPx: Integer; ShowSKU: Boolean;
+  MultiLineItemDetails: Boolean; ShowPerItemVAT: Boolean;
+- TCustomerDisplayConfig: Mode: TCustomerDisplayMode; PortName: String;
+  BaudRate: Integer; Protocol: TCustomerDisplayProtocol;
+  MonitorIndex: Integer; IdleLine1, IdleLine2: String; ShowQRCode: Boolean;
+- TSelfTestItemResult: TestCode, ModuleName, Description: String;
+  Passed: Boolean; DurationMs: Int64; Details: String;
+- Global variabel: DanishFormatSettings: TFormatSettings;
+
+
+4. DATABASEMODEL OG INTEGRITETSKRAV (DB)
+--------------------------------------------------------------------------------
+[DB-GEN-001] SQLite-initialisering og Pragmas
+Ved åbning af databasen i TDatabaseManager.Connect skal følgende SQL udføres
+øjeblikkeligt før alle andre kald:
+  PRAGMA foreign_keys = ON;
+  PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = FULL;
+  PRAGMA busy_timeout = 5000;
+
+[DB-TAB-001] Tabel: users
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('rvVolunteer','rvManager','rvAdmin','rvTechnician')),
+    password_hash TEXT NOT NULL,
+    password_salt TEXT NOT NULL,
+    pin_hash TEXT NULL,
+    totp_secret TEXT NULL,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    login_qr_token_hash TEXT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+[DB-TAB-002] Tabel: events og event_products
+  CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    location TEXT NULL,
+    is_active INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS event_products (
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    button_color TEXT NOT NULL DEFAULT '#2563EB',
+    shortcut_key INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (event_id, product_id)
+  );
+
+[DB-TAB-003] Tabel: products og product_recipes
+  CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sku TEXT NOT NULL UNIQUE,
+    barcode_raw TEXT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    product_type TEXT NOT NULL CHECK(product_type IN ('stocked','recipe','combo')),
+    requires_kitchen INTEGER NOT NULL DEFAULT 0,
+    price_incl_vat INTEGER NOT NULL,
+    vat_rate REAL NOT NULL DEFAULT 0.25,
+    deposit_amount_incl_vat INTEGER NOT NULL DEFAULT 0,
+    accounting_account_no INTEGER NOT NULL DEFAULT 1000,
+    stock_qty REAL NOT NULL DEFAULT 0,
+    reorder_threshold REAL NOT NULL DEFAULT 0,
+    button_color TEXT NOT NULL DEFAULT '#1E40AF',
+    shortcut_f_key INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS product_recipes (
+    parent_product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    component_product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+    quantity_required REAL NOT NULL,
+    PRIMARY KEY (parent_product_id, component_product_id)
+  );
+
+[DB-TAB-004] Tabel: product_modifiers og kitchen_orders
+  CREATE TABLE IF NOT EXISTS product_modifiers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL,
+    label TEXT NOT NULL,
+    extra_price_ore INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS kitchen_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    terminal_id TEXT NOT NULL,
+    order_no TEXT NOT NULL,
+    receipt_no TEXT NOT NULL,
+    items_summary TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('RECEIVED','PREPARING','READY','DELIVERED')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+[DB-TAB-005] Tabel: stock_movements
+  CREATE TABLE IF NOT EXISTS stock_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    movement_type TEXT NOT NULL CHECK(movement_type IN ('sale','restock','waste','staff','count_adjustment')),
+    qty_change REAL NOT NULL,
+    reference_id TEXT NOT NULL,
+    note TEXT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+
+[DB-TAB-006] Tabel: electronic_journal (Append-Only)
+  CREATE TABLE IF NOT EXISTS electronic_journal (
+    entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    terminal_id TEXT NOT NULL DEFAULT 'K1',
+    event_type TEXT NOT NULL CHECK(event_type IN (
+      'SALE','REFUND','VOID','Z_REPORT','X_REPORT','CASH_IN','CASH_OUT',
+      'DRAWER_OPEN','TRAINING_SALE','PROFORMA_PRINT','TIME_ADJUST')),
+    is_training INTEGER NOT NULL DEFAULT 0,
+    receipt_no TEXT NOT NULL UNIQUE,
+    refund_of_receipt_no TEXT NULL,
+    buyer_company_name TEXT NULL,
+    buyer_cvr TEXT NULL,
+    payment_method TEXT NULL,
+    total_incl_vat_ore INTEGER NOT NULL DEFAULT 0,
+    total_vat_ore INTEGER NOT NULL DEFAULT 0,
+    total_deposit_ore INTEGER NOT NULL DEFAULT 0,
+    cash_paid_ore INTEGER NOT NULL DEFAULT 0,
+    mobilepay_paid_ore INTEGER NOT NULL DEFAULT 0,
+    mobilepay_fee_ore INTEGER NOT NULL DEFAULT 0,
+    event_id INTEGER NULL REFERENCES events(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    timestamp TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    prev_entry_hash TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    certificate_serial TEXT NOT NULL
+  );
+
+[DB-TRG-001] Uforanderligheds-triggers på electronic_journal
+Databasen skal indeholde to triggers, der blokerer enhver ændring eller sletning:
+  CREATE TRIGGER IF NOT EXISTS trg_ej_prevent_update
+  BEFORE UPDATE ON electronic_journal
+  BEGIN
+    SELECT RAISE(ABORT, 'Electronic journal is append-only');
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS trg_ej_prevent_delete
+  BEFORE DELETE ON electronic_journal
+  BEGIN
+    SELECT RAISE(ABORT, 'Electronic journal is append-only');
+  END;
+
+[DB-TAB-007] Tabel: z_reports
+  CREATE TABLE IF NOT EXISTS z_reports (
+    z_report_no INTEGER PRIMARY KEY AUTOINCREMENT,
+    z_report_code TEXT NOT NULL UNIQUE,
+    terminal_id TEXT NOT NULL DEFAULT 'K1',
+    opened_at TEXT NOT NULL,
+    closed_at TEXT NOT NULL,
+    event_id INTEGER NULL REFERENCES events(id),
+    event_name TEXT NOT NULL,
+    opening_float_ore INTEGER NOT NULL DEFAULT 0,
+    total_sales_incl_vat_ore INTEGER NOT NULL DEFAULT 0,
+    total_vat_ore INTEGER NOT NULL DEFAULT 0,
+    total_deposit_ore INTEGER NOT NULL DEFAULT 0,
+    sales_cash_ore INTEGER NOT NULL DEFAULT 0,
+    sales_mobilepay_ore INTEGER NOT NULL DEFAULT 0,
+    mobilepay_fees_ore INTEGER NOT NULL DEFAULT 0,
+    cash_in_ore INTEGER NOT NULL DEFAULT 0,
+    cash_out_ore INTEGER NOT NULL DEFAULT 0,
+    counted_cash_ore INTEGER NOT NULL DEFAULT 0,
+    cash_difference_ore INTEGER NOT NULL DEFAULT 0,
+    difference_note TEXT NULL,
+    journal_entry_id INTEGER NOT NULL REFERENCES electronic_journal(entry_id),
+    exported_to_accounting_at TEXT NULL,
+    exported_system TEXT NULL
+  );
+
+[DB-TAB-008] Tabeller: expenses, attachments, receipt_templates, audit_log, app_settings
+  CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NULL REFERENCES events(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    paid_by_name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    amount_incl_vat_ore INTEGER NOT NULL,
+    vat_ore INTEGER NOT NULL,
+    account_no INTEGER NOT NULL,
+    attachment_id INTEGER NULL,
+    exported_at TEXT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref_type TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    sha256_hash TEXT NOT NULL,
+    fiscal_year INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS receipt_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    logo_path TEXT NULL,
+    logo_dither_threshold INTEGER NOT NULL DEFAULT 128,
+    logo_contrast INTEGER NOT NULL DEFAULT 0,
+    header_text TEXT NOT NULL,
+    footer_text TEXT NOT NULL,
+    return_policy_text TEXT NOT NULL,
+    print_return_barcode INTEGER NOT NULL DEFAULT 1,
+    campaign_qr_data TEXT NULL,
+    campaign_qr_text TEXT NULL,
+    font_size TEXT NOT NULL DEFAULT 'rfsNormal',
+    line_spacing_px INTEGER NOT NULL DEFAULT 4,
+    show_sku INTEGER NOT NULL DEFAULT 1,
+    multiline_item_details INTEGER NOT NULL DEFAULT 0,
+    show_per_item_vat INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NULL,
+    action TEXT NOT NULL,
+    details TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS app_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL
+  );
+
+[DB-SEED-001] Standarddata ved første opstart
+Ved tom database skal TDatabaseOps.SeedInitialData automatisk oprette:
+1. Standard-administrator ("admin" / PIN "1234"), standard-frivillig ("bar1" /
+   PIN "0000") og standard-tekniker ("tech" / PIN "9999").
+2. Et aktivt demoevent ("Koncert & Pop-up Bar").
+3. Demovarer: Fadøl 0,5L (ptStocked, 45,00 kr. + 1,00 kr. pant, 25 % moms),
+   Burger-bolle (ptStocked, råvare), Burger-bøf (ptStocked, råvare),
+   Hjemmelavet Burger (ptRecipe af 1 bolle + 1 bøf, requires_kitchen=1, 75,00 kr.),
+   Koncertmenu (ptCombo af 1 Burger + 1 Fadøl + 1 T-Shirt L, 180,00 kr.),
+   T-Shirt str. S/M/L (ptStocked, 120,00 kr.) og Koncertbillet (ptStocked, 0 % moms).
+4. En standard kassebonskabelon i receipt_templates samt standardnøgler i app_settings
+   (herunder kundedisplay-konfiguration med standard Mode = cdmNone).
+
+
+5. LOVGIVNING, BOGFØRINGSLOV, KASSELOV OG KRYPTOGRAFI (LEG)
+--------------------------------------------------------------------------------
+[LEG-RET-001] 5-års opbevaringslås
+Databaselaget og bilagsarkivet skal beregne udløbsdato som 31. december i det
+pågældende regnskabsår + 5 år. Enhver slettefunktion for z_reports, expenses og
+attachments i produktionsdrift (omProduction) skal afvise sletning med
+fejlbesked, hvis nuværende dato er før udløbsdatoen.
+
+[LEG-CLK-001] Eksakt dansk normaltid (CET / UTC+1) og urkontrol
+- Alle tidsstempler i systemet skal udledes uafhængigt af værts-OS'ets lokale
+  sommertid (CEST/UTC+2) eller tidszone via formlen:
+  GetDanishNormalTime := IncHour(LocalTimeToUniversal(Now), 1)
+  og formateres med eksplicit '+01:00' suffix (YYYY-MM-DDTHH:NN:SS+01:00).
+- Ved opstart og hvert 60. sekund sammenlignes nuværende CET-tid med seneste
+  kendte tidsstempel i app_settings ('last_known_cet_time'). Hvis uret er
+  stillet tilbage eller sprunget mere end 300 sekunder frem, skal systemet
+  automatisk indsætte en OCES3-signeret 'TIME_ADJUST'-post i electronic_journal
+  med før- og efter-tidspunkt.
+
+[LEG-CHN-001] Kryptografisk signaturkæde, OpenSSL 3 loader og OCES3-signering
+- Runtime-indlæsning af OpenSSL 3: TOCESCryptoManager skal ved opstart initialisere
+  FPC's OpenSSL-bindings med platformspecifikke søgestier, så macOS ikke falder
+  tilbage på systemets inkompatible LibreSSL:
+  * Windows: Applikationsmappe og ./libs/ (libcrypto-3-x64.dll, libssl-3-x64.dll)
+  * macOS: Contents/Frameworks/, /opt/homebrew/opt/openssl@3/lib/ og
+    /usr/local/opt/openssl@3/lib/ (libcrypto.3.dylib, libssl.3.dylib)
+  * Linux: Systemets libcrypto.so.3 og libssl.so.3
+  Hvis OpenSSL 3 ikke kan indlæses, vises en tydelig advarsel i Fane 8 og
+  Teknikermenuen.
+- Ved hver indsættelse i electronic_journal skal TOCESCryptoManager udføre:
+  1. Hent signature fra seneste række i electronic_journal (eller 'GENESIS_HASH'
+     ved første række) og beregn prev_entry_hash := SHA256Hex(prev_sig).
+  2. Serialisér payload til kanonisk JSON (sorterede nøgler, ingen ekstra whitespace).
+  3. Beregn payload_hash := SHA256Hex(timestamp + terminal_id + event_type +
+     payload_json + prev_entry_hash).
+  4. Signér payload_hash med indlæst PKCS#12 (.p12/.pfx) OCES3 virksomheds-
+     certifikat via OpenSSL EVP_DigestSign (SHA256withRSA/ECDSA) og Base64-kod
+     til signature. Hvis intet produktionscertifikat er indlæst, anvendes et
+     lokalt genereret selvsigneret testcertifikat, og boner markeres som test.
+
+[LEG-TRN-001] Adskillelse af Træningstilstand og Mellemregninger
+- Når Træningstilstand (omTraining) er aktiv, logges salg som
+  event_type = 'TRAINING_SALE' med is_training = 1. Træningssalg må aldrig
+  ændre stock_qty i products eller medregnes i X-rapport, Z-rapport eller
+  regnskabseksport.
+- Udskrift af mellemregning før betaling logges som 'PROFORMA_PRINT' uden lagertræk
+  eller omsætningsbogføring.
+- Begge typer skal bære ufravigelig advarselstekst på udskrift, kundedisplay
+  og hovedskærm.
+
+[LEG-SAFT-001] SAF-T Cash Register XML-eksport
+TExportReports.ExportSAFTXML(StartDate, EndDate, OutputFile) skal generere
+valid UTF-8 XML efter Skattestyrelsens danske SAF-T Cash Register specifikation
+med <Header>, <MasterFiles> (konti, momskoder, varer, brugere), <SourceDocuments>
+(samtlige rækker fra electronic_journal inkl. salg, retur, annulleringer, X/Z-
+rapporter, skuffeåbninger, træningsboner, urjusteringer og OCES3-signaturer) samt
+kassens aktive Terminal-ID indsat i <registerID>.
+
+
+6. IT-SIKKERHED, BRUGERSTYRING OG BACKUP (SEC)
+--------------------------------------------------------------------------------
+[SEC-AUT-001] Personligt login, PIN og 2FA
+- Ingen ekspedition må gennemføres uden en aktiv, autentificeret bruger.
+- Adgangskoder hashes med PBKDF2-HMAC-SHA256 (minimum 10.000 iterationer + 16 bytes
+  tilfældigt salt).
+- Understøtter valgfri RFC 6238 TOTP 2FA (6-cifret engangskode, 30 sek. vindue) for
+  rvManager, rvAdmin og rvTechnician.
+
+[SEC-QRB-001] QR-Login (Medarbejder-QR-badge) og platformtilpasset dekodning
+- Administrator skal kunne generere et kryptografisk medarbejder-QR-kort med
+  indholdet: POSAUTH:<user_id>:<32_byte_hex_token>.
+- Kun SHA-256 hashen af tokenet gemmes i users.login_qr_token_hash.
+- Aflæsning i TBarcodeService understøtter tre krydsplatform-kilder uden eksterne
+  Pascal-pakker:
+  1. USB HID stregkode-/QR-scanner (tastaturemulering med præfiks/Enter).
+  2. Billedupload (PNG/JPG/BMP via FPImage/IntfGraphics).
+  3. OS-kamera-capture via platformspecifik CLI/API-bro (ffmpeg/DirectShow på
+     Windows, fswebcam/v4l2 på Linux, imagesnap/AVFoundation på macOS) samt via
+     den indbyggede HTML5 mobilscanner-server.
+- Ved valid QR-login logges brugeren øjeblikkeligt ind, og hændelsen registreres
+  i audit_log. Administrator kan med ét klik tilbagekalde en brugers QR-badge
+  (sætter login_qr_token_hash = NULL).
+
+[SEC-ROL-001] Rollebaseret adgangskontrol (RBAC)
+- rvVolunteer (Frivillig): Har udelukkende adgang til Fane 1 (Kasse) og Fane 2
+  (Køkken). Alle administrative faner (Fane 3–8) er usynlige/utilgængelige.
+- rvManager (Kasseansvarlig): Har adgang til Fane 1–5 (inkl. X/Z-rapport og
+  kreditering/retur af boner) samt udlægsregistrering.
+- rvAdmin (Administrator): Har fuld adgang til samtlige 8 faner, Bon-editor,
+  SAF-T-eksport, certifikatstyring og brugeradministration.
+- rvTechnician (Tekniker): Har fuld adgang til samtlige 8 faner samt den
+  skjulte Teknikermenu ([FR-TEC-002]).
+
+[SEC-BKP-001] Automatisk AES-256 krypteret backup
+Ved oprettelse af Z-rapport samt ved manuel udløsning i produktionsdrift skal
+TOCESCryptoManager udføre en atomisk SQLite-kopi via SQL-kommandoen
+VACUUM INTO '<temp_db>', pakke denne sammen med attachments-mappen og kryptere
+arkivet med AES-256-CBC (PBKDF2 nøgleafledning). Filnavnet skal præfikses med
+Terminal-ID: <TerminalID>_backup_YYYYMMDD_HHNNSS.enc.
+
+
+7. FUNKTIONELLE KRAV: KASSE, BETALING, KØKKEN, LAGER, DEMO & TEKNIKER (FR)
+--------------------------------------------------------------------------------
+[FR-POS-001] One-tap salg, varianter, combos, tilvalg og krydsplatform-genveje
+- Klik på vareknap lægger varen i kurven. Hvis varen har tilknyttede rækker i
+  product_modifiers for sin kategori, åbnes en touch-venlig tilvalgsdialog (f.eks.
+  "Uden løg", "Ekstra ost +10 kr.", "Glutenfri bolle +15 kr.").
+- Tastaturgenveje: Ud over F1–F12 skal hurtigvarer 1–9 også kunne udløses med
+  Ctrl+1..9 (Windows/Linux) og Cmd+1..9 (macOS), da F1–F12 på macOS ofte er
+  reserveret til systemets medie-/lysstyrketaster.
+
+[FR-POS-002] Parkering og genoptagelse af igangværende bon
+- Ekspedienten kan med ét tryk på "Parker bon" gemme den aktuelle kurv (inkl.
+  eventuelle B2B-køberoplysninger) i en hukommelsesliste (TParkedCart) uden at
+  udskrive bilag eller bogføre noget, så næste kunde i køen kan ekspederes.
+- En badge-tæller viser antal parkerede boner, og klik åbner en touch-liste til
+  øjeblikkelig genoptagelse eller sletning.
+
+[FR-POS-003] B2B-kontantsalg og købers firmanavn/CVR
+- Kassen skal have en "B2B / Køber-CVR"-knap, hvor ekspedienten kan indtaste
+  købers firmanavn og 8-cifrede CVR-nummer til påtryk på kvitteringen.
+- Hvis kurvens totalbeløb overstiger 500.000 øre (5.000,00 kr.), skal kassen
+  automatisk vise en tydelig påmindelse om at udfylde købers firmanavn/CVR-nr.
+  jf. momsbekendtgørelsens regler for fuld faktura.
+
+[FR-POS-004] Hel og delvis returnering / kreditering af bon
+- Systemet skal understøtte både 1-klik kreditering af seneste bon og opslag af
+  enhver tidligere bon via bonnummer eller scanning af bonens returstregkode.
+- Ved returnering vises bonens varelinjer med afkrydsningsfelter og antalstaster,
+  så ekspedienten kan vælge enten hele bonen eller delvis returnering af
+  udvalgte varer.
+- Returnering opretter en OCES3-signeret 'REFUND'-post med reference til oprindelig
+  receipt_no, udskriver en bon med tydelig negativ retursektion (fortegn "-") og
+  tilbagefører de returnerede varers lagerantal.
+
+[FR-PAY-001] Kontant, integreret MobilePay POS og Delbetaling (Split Payment)
+- Kontantbetaling: Åbner indbygget touch-numpad til modtaget beløb, beregner
+  byttepenge og sender åbningspuls til pengeskuffen.
+- Integreret MobilePay: Genererer dynamisk MobilePay POS/AppSwitch QR-kode på
+  skærmen (og på sekundært kundedisplay hvis aktivt) for det eksakte beløb
+  (ingen manuel beløbsindtastning på løs terminal) og afslutter automatisk
+  salget ved betalingsbekræftelse.
+- Delbetaling (Split Payment): Ekspedienten vælger "Delbetaling (Kontant +
+  MobilePay)", indtaster kontantbeløbet via touch-numpad, hvorefter systemet
+  automatisk beregner restbeløbet og viser MobilePay-QR for differencen. Begge
+  delbeløb gemmes særskilt i cash_paid_ore og mobilepay_paid_ore.
+- Nød-MobilePay: Må kun aktiveres ved dokumenteret netudfald efter indtastning af
+  administrator-PIN/QR og obligatorisk journalnotat.
+
+[FR-KIT-001] Opdelt ordre-routing og lokal køkkenkø
+- Ved gennemført betaling tildeles ordren et fortløbende ordrenummer med
+  Terminal-ID præfiks (f.eks. K1-#042).
+- Varer med requires_kitchen = 0 markeres til straks-udlevering ved kassen.
+- Kun varer med requires_kitchen = 1 oprettes i kitchen_orders (status RECEIVED)
+  og vises i Fane 2 (samt valgfrit split-screen panel i Fane 1) med touch-knapper
+  til statusskift: RECEIVED -> PREPARING -> READY -> DELIVERED.
+
+[FR-INV-001] Dobbelt lagerlogik, spild og genbestillingsadvarsler
+- Ved salg af ptStocked trækkes Qty direkte fra products.stock_qty.
+- Ved salg af ptRecipe eller ptCombo gennemløbes product_recipes, og samtlige
+  ingrediensers/komponenters stock_qty nedskrives atomisk i samme SQL-transaktion,
+  mens omsætningen i Z-rapporten fordeles på komponenternes respektive
+  accounting_account_no.
+- Understøtter registrering af varetilgang (mtRestock med bilagsfoto), optælling
+  (mtCountAdjustment), spild (mtWaste) og personaleudlevering (mtStaff).
+- Enhver vare med stock_qty <= reorder_threshold markerer et advarselsbadge i
+  topbjælken.
+
+[FR-DEM-001] Dedikeret Demo-mode (Isoleret præsentationstilstand)
+- Systemet skal understøtte en komplet Demo-mode (omDemo), der aktiveres via
+  knappen "Start Demo-mode" på login-skærmen eller via kommandolinjeflaget
+  --demo, og som er adskilt fra produktionsdatabasen (pos_prod.db).
+- Når Demo-mode startes, opretter systemet en frisk, isoleret demo-database
+  (pos_demo.db) fyldt med realistiske danske forenings- og koncertdata:
+  * 12 færdige salg, 1 delvis returbon, 1 delbetaling, 2 aktive køkkenordrer,
+    2 frivillig-udlæg, 1 afsluttet Z-rapport (DEMO-Z001) samt 2 varer under
+    minimumslager.
+- I Demo-mode er samtlige 8 faner og funktioner (inkl. Z-rapport-afslutning,
+  CSV-eksport, 5-faneblades Excel-regnskab, SAF-T XML og Bon-editor) 100 %
+  interaktive, så hele systemet kan præsenteres for en bestyrelse eller kunde,
+  mens topbjælken viser et tydeligt orange banner: "[DEMO-TILSTAND - ISOLERET
+  DEMODATABASE]" og alle boner stemples som "*** DEMO-BON - IKKE GYLDIG ***".
+- Ved afslutning af Demo-mode kan brugeren med ét klik nulstille demo-dataene
+  eller vende tilbage til den rigtige produktionsdatabase uden at berøre
+  foreningens rigtige regnskab eller 5-års arkiv.
+
+[FR-TEC-001] Indbygget automatiseret systemtjek af alle funktioner (Self-Test)
+- Modulet uSystemSelfTest.pas (TSystemSelfTest) skal kunne afvikle en samlet,
+  automatiseret funktionstest af samtlige 15 delsystemer i en isoleret
+  midlertidig testdatabase (:memory: eller temp-fil) og returnere en struktureret
+  liste af TSelfTestItemResult (Testkode, Modul, Beskrivelse, Bestået/Fejlet,
+  Svartid i ms, Detaljer):
+  1.  [ST-01] SQLite WAL, foreign_keys og busy_timeout.
+  2.  [ST-02] Append-only triggers på electronic_journal (verificerer at
+      UPDATE og DELETE kaster forventet SQLite ABORT-undtagelse).
+  3.  [ST-03] 5-års opbevaringslås (verificerer afvisning af sletning under 5 år).
+  4.  [ST-04] Dansk normaltid CET / UTC+1 beregning og urjusteringsdetektion.
+  5.  [ST-05] OpenSSL 3 indlæsning, SHA-256 kæde-hash og PKCS#12 signering/verifikation.
+  6.  [ST-06] Vareoprettelse, opskrift/combo-lagertræk og genbestillingsadvarsel.
+  7.  [ST-07] Kontantsalg, MobilePay-flow og Delbetaling (Split Payment) øre-matematik.
+  8.  [ST-08] Hel og delvis returnering (REFUND) med lager-tilbageførsel.
+  9.  [ST-09] Træningssalg (TRAINING_SALE) og mellemregning (PROFORMA_PRINT)
+      isolation fra omsætning og lager.
+  10. [ST-10] X-rapport og Z-rapport med kassedifference-validering.
+  11. [ST-11] Multi-regnskabs CSV-eksport (Dinero, Billy, e-conomic, Numina,
+      WebFinance, Dynaccount) med matematisk 0,00 balancekontrol og dansk decimalkomma.
+  12. [ST-12] 5-faneblades Excel-regnskab og SAF-T Cash Register XML-validering.
+  13. [ST-13] Bon-editor: Floyd-Steinberg 1-bit dithering, QR/Code-128 generering
+      og verifikation af den låste lovpligtige kerne.
+  14. [ST-14] Lokal HTTP/HTTPS mobilscanner-server (token-afvisning HTTP 401 og
+      gyldig POST /api/scan via TThreadList-kø).
+  15. [ST-15] Eksternt kundedisplay: Verificerer CP865-tegntabelkonvertering af
+      danske tegn (ÆØÅæøå), eksakt 2x20 tegns linjeformatering/afkortning samt
+      sekundær LCL-skærmtilstand uden hardwarefejl ved manglende seriel port.
+- Systemtjekket skal kunne køres både visuelt fra Teknikermenuen (med grøn/rød
+  statusoversigt og eksport af testrapport) og headless via kommandolinjeflaget
+  `CashRegisterPOS --selftest` (returnerer exit-kode 0 ved 100 % bestået og
+  exit-kode 1 ved fejl).
+
+[FR-TEC-002] Skjult Teknikermenu (Service-, hardware- og diagnostikpanel)
+- Teknikermenuen er skjult i normal drift og åbnes enten via login med rollen
+  rvTechnician, genvejen Ctrl+Shift+T (Cmd+Shift+T på macOS) eller 5 hurtige
+  tryk på versionsnummeret i topbjælken efterfulgt af tekniker-PIN/QR.
+- Teknikermenuen giver adgang til følgende 6 serviceværktøjer:
+  1. Komplet Systemtjek (1-klik kørsel af [FR-TEC-001] med logvisning).
+  2. Hardware- & Porttest: Direkte test af rå ESC/POS-kommandoer (58/80 mm),
+     papirkut, testprint af ditheret testbillede, manuel testimpuls til
+     pengeskuffe (`#27#112#0#25#250`) på valgt COM/USB/CUPS-port samt knappen
+     "Send testtekst til kundedisplay" (som sender dansk teststreng med ÆØÅ og
+     prøvebeløb til det konfigurerede 2x20 VFD/LCD-display eller skærm nr. 2).
+  3. Kryptografi & OpenSSL-inspektør: Viser aktiv OpenSSL-bibliotekssti og
+     version, OCES3-certifikatets serienummer/udløbsdato samt kædeverifikation.
+  4. Read-only SQLite-konsol & Databaseinfo: Viser filstørrelse, WAL-status,
+     aktiv databasefil (prod vs. demo) samt skrivebeskyttet SQL-forespørgsel.
+  5. Mobilscanner-server & Netværksdiagnostik: Viser bundne IP-adresser, aktiv
+     HTTP/HTTPS-port, sessionstoken og live log over indkomne API-kald.
+  6. Demo-database nulstilling: 1-klik genskabelse af ren demo-tilstand.
+
+
+8. KASSEBONSDESIGNER, LÅST LOVPLIGTIG KERNE, PRINTERE OG KUNDEDISPLAY (RPT)
+--------------------------------------------------------------------------------
+[FR-RPT-001] Bon-editor (Visuel kvitteringsdesigner i backoffice)
+Administrationspanelet (Fane 7) skal indeholde en interaktiv Bon-editor med
+split-screen (designindstillinger til venstre, skaleret TPaintBox live-
+forhåndsvisning til højre), hvor brugeren kan tilpasse bonens rammer:
+1. Logo og grafik (1-bit dithering): Upload af PNG/JPG/BMP-logo til toppen af
+   bonen. TReceiptDesigner skal skalere billedet proportionalt til den valgte
+   printers fysiske hardwareopløsning (384 px ved 58 mm, 576 px ved 80 mm,
+   skaleret til A4) og konvertere gråtoner til sort/hvide prikker via Floyd-
+   Steinberg 1-bit dithering (med justerbar kontrast og tærskelværdi).
+2. Header og footer: Frie flerlinjede tekstfelter til top- og bundtekst
+   (kontaktoplysninger, åbningstider, hjemmeside, sociale medier og venlig hilsen).
+3. Bytte- og returregler: Fritekstfelt til byttefrister/vilkår samt afkrydsningsfelt
+   til automatisk udskrift af en 1D Code-128 stregkode med bonnummeret i bunden
+   af bonen til hurtig returscanning.
+4. Kampagner og QR-koder: Felt til kampagne-URL/rabatkode/kundeklub-link samt
+   forklarende tekst, som genererer en dynamisk QR-kode nederst på bonen.
+5. Layout-valg: Valg af skriftstørrelse (rfsSmall, rfsNormal, rfsLarge),
+   linjeafstand i pixels samt valg af om varenumre (SKU), rabatter og momsbeløb
+   vises på én linje eller på flere linjer under hver vare.
+
+[LEG-RPT-001] Den faste kerne (Ufravigelige lovkrav fra Skattestyrelsen)
+Transaktionskernen i midten af bonen er teknisk låst i kode og kan hverken
+skjules eller deaktiveres i Bon-editoren. Enhver dansk kassebon skal altid
+udskrive følgende:
+1. Virksomhedens/foreningens oplysninger: Navn, adresse og CVR-nummer (samt
+   købers firmanavn og CVR-nummer, når udfyldt ved B2B-salg).
+2. Tidspunkt og nummer: Terminal-ID + fortløbende bonnummer (f.eks. K1-0001) samt
+   dato og klokkeslæt i dansk normaltid (CET / UTC+1).
+3. Varelinjer og beløb: Specifikation af købte eller returnerede varer, antal,
+   enhedspris, linjetotal samt tydelig visuel sektionering og eksplicit fortegn
+   ("-") mellem positive beløb (salg) og negative beløb (returvarer).
+4. Moms og total: Samlet totalbeløb samt tydelig specifikation af momsbeløbet
+   (og evt. momsfrit pantbeløb).
+5. Betalingsmiddel: Specifikation af betaling med Kontant, MobilePay eller
+   kombineret Delbetaling (inkl. evt. modtaget kontantbeløb og byttepenge).
+6. Særlige markeringer: Ved træningstilstand stemples bonen automatisk øverst og
+   nederst med "*** TEST-BON / TRÆNINGSBON - IKKE EN GYLDIG KVITTERING ***", ved
+   Demo-mode stemples "*** DEMO-BON - IKKE GYLDIG ***", og ved mellemregning
+   stemples "*** MELLEMREGNING - IKKE BETALT ***".
+
+[FR-RPT-002] Fysiske printerdimensioner og krydsplatform rå ESC/POS vs. TPrinter
+Udskriftsmotoren skal adskille rå ESC/POS-bytestrømme fra OS-sideopsætning:
+- pmThermal58mm (58 mm, 384 px, 32 tegn/linje) og pmThermal80mm (80 mm, 576 px,
+  48 tegn/linje) med ESC/POS GS v 0 rastergrafik til ditheret logo, QR og Code-128:
+  * Windows: Skriv rå ESC/POS-bytes direkte til WinSpool (OpenPrinter/WritePrinter)
+    eller virtuel COM-port (\\.\COMx).
+  * Linux & macOS: Skriv rå ESC/POS-bytes direkte til seriel enhed (/dev/ttyUSB*,
+    /dev/ttyACM*, /dev/cu.*) eller send via CUPS raw-kø (lp -d <printer> -o raw),
+    så CUPS ikke konverterer ESC/POS-kommandoer til PostScript.
+- pmStandardA4: Standard A4-kontorprinter (210 x 297 mm) via LCL TPrinter.Canvas
+  på alle tre OS'er (inkl. OS-printerdialog til "Gem som PDF").
+- pmNoneDigitalOnly: Ingen fysisk udskrift; genererer komplet HTML-kvittering og
+  viser kvitterings-QR på skærmen.
+
+[FR-RPT-003] Automatisk styring af pengeskuffe
+Ved kontantsalg (inkl. kontantandel ved delbetaling) eller manuel skuffeåbning
+(som altid logges som 'DRAWER_OPEN') skal systemet sende åbningsimpuls
+(#27#112#0#25#250) via rå ESC/POS-kanal til bonprinterens RJ11-port eller via
+konfigureret direkte USB/seriel port på Windows, Linux eller macOS.
+
+[FR-RPT-004] Eksternt kundedisplay (2x20 VFD/LCD og Sekundær Monitor)
+Modulet src/uCustomerDisplay.pas (< 450 linjer) skal give fuld krydsplatform-
+understøttelse (Windows, Linux og macOS) af et dedikeret kundedisplay i to
+valgbare varianter (TCustomerDisplayMode):
+1. Klassisk 2x20 tegns VFD/LCD-kundedisplay (cdmSerialVFD2x20):
+   - Kommunikerer direkte via USB/virtuel COM-port (\\.\COMx på Windows,
+     /dev/ttyUSB* eller /dev/ttyACM* på Linux, /dev/cu.* på macOS) med standard
+     FPC Serial-unit (9600 baud, 8N1 som standard, konfigurerbar baudrate).
+   - Understøtter både ESC/POS- / Epson DM-D110-kommandoer (cdpEscPosEpson:
+     ESC @ init, ESC t #2 valg af CP865, CLR #12, cursorpositionering) og
+     CD5220-protokol (cdpCD5220: ESC QA / ESC QB linjeskrivning).
+   - CP865 (Nordic/Dansk) tegntabelkonvertering: Indeholder en dedikeret
+     UTF-8 til CP865 konverteringsfunktion, så danske specialtegn mappes
+     korrekt til hardwarens byteværdier: 'Æ' -> #$92, 'Ø' -> #$9D, 'Å' -> #$8F,
+     'æ' -> #$91, 'ø' -> #$9B, 'å' -> #$86 samt 'é' -> #$82 og 'ü' -> #$81.
+   - Hver linje formateres præcist til 20 tegn (venstrejusteret tekst +
+     højrejusteret beløb med mellemrumsudfyldning eller afkortning uden overløb).
+   - Fejltolerance: Hvis den konfigurerede serielle port er frakoblet eller ikke
+     kan åbnes, logger systemet en diskret advarsel uden at blokere eller afbryde
+     ekspeditionen ved kassen.
+2. Sekundær skærm via HDMI / USB-C / DisplayLink (cdmSecondaryMonitor):
+   - Opretter et 100 % kodebaseret LCL-vindue (TCustomerDisplayForm uden .lfm),
+     der placeres i fuld skærm (BorderStyle := bsNone, BoundsRect :=
+     Screen.Monitors[MonitorIndex].BoundsRect) på den valgte OS-monitor nr. 2.
+   - Viser høj-kontrast kundevendt oversigt med butiks-/foreningsnavn, live
+     varekurv med antal og linjepriser, samlet totalbeløb, moms/pant, dynamisk
+     MobilePay-QR-kode ved MobilePay- eller delbetaling, digital kvitterings-QR
+     efter gennemført køb samt velkomst-/takketekst.
+3. Obligatoriske live-opdateringshændelser for begge displaytyper:
+   - Klar / Velkommen (Idle): Viser konfigureret IdleLine1 og IdleLine2
+     (f.eks. "Velkommen!" / "Klar til ekspedition").
+   - Vare tilføjet / ændret i kurv:
+     * 2x20 VFD/LCD: Linje 1 viser varenavn + linjepris (f.eks. "Fadoel 0,5L   46,00"),
+       Linje 2 viser løbende total (f.eks. "TOTAL:       121,00").
+     * Sekundær skærm: Opdaterer varelisten og fremhæver senest tilføjede vare.
+   - Betaling / MobilePay-QR:
+     * 2x20 VFD/LCD: Linje 1 viser "Scan MobilePay QR" / "Betal beløb:",
+       Linje 2 viser eksakt betalingsbeløb.
+     * Sekundær skærm: Viser stor dynamisk MobilePay-QR-kode og beløb centralt.
+   - Byttepenge efter kontantsalg:
+     * Linje 1 viser "Modtaget:" + beløb, Linje 2 viser "Byttepenge:" + beløb
+       (samt "Tak for besøget!"), hvorefter displayet automatisk vender tilbage
+       til Velkommen-tilstand efter 8 sekunder eller ved start af næste bon.
+   - Trænings- / Demo-markering:
+     * Når omTraining eller omDemo er aktiv, markerer kundedisplayet tydeligt
+       "[TRÆNING]" eller "[DEMO]" på linje 1 (2x20) og med tydeligt toptekst-
+       banner på den sekundære skærm.
+
+
+9. REGNSKAB, KASSEAFSTEMNING, EKSPORT OG LOKAL SCANNER-SERVER (ACC / NET)
+--------------------------------------------------------------------------------
+[FR-ACC-001] X-rapport og guidet 3-trins Z-rapport med mønttæller
+- X-rapport: Viser/udskriver midtvejsstatus over omsætning, moms, pant og
+  betalingsmidler uden at nulstille dagens tællere (logges som 'X_REPORT').
+- Z-rapport: Guidet 3-trins wizard med indbygget touch-mønt- og seddeltæller
+  (200, 100, 50, 20, 10, 5, 2, 1 kr. samt 50 øre). Beregner automatisk
+  cash_difference_ore. Hvis cash_difference_ore <> 0, skal systemet kræve en
+  obligatorisk tekstforklaring (difference_note) før Z-rapporten kan afsluttes.
+
+[FR-ACC-002] Multi-regnskabs CSV-eksport og "Tast-selv" bilagsoversigt
+Eksportmotoren skal generere semikolon-separerede (;), UTF-8 med BOM CSV-filer
+med dansk datoformat (DD-MM-YYYY), dansk decimalkomma (,) via eksplicit
+DanishFormatSettings og Terminal-ID præfiks i bilagsnummeret (f.eks. K1-Z104),
+så hvert flerbenet bilag summerer til 0,00:
+- Dinero Pro: Dato;Bilagsnr;Tekst;Konto;Momskode;Beløb;Modkonto (momskode I25).
+- Billy (inkl. Billy Gratis): Dato;Bilagsnr;Beskrivelse;Konto;Momskode;Debet;Kredit
+  (momskode S25).
+- e-conomic: Dato;Bilag;Tekst;Konto;Momskode;Beløb;Modkonto;Valuta (momskode U25).
+- Numina (numina.app — til import via Kassekladde -> Importer data samt fuld
+  SAF-T understøttelse): Dato;Bilagsnr;Tekst;Konto;Momskode;Beløb;Modkonto
+  (danske momskoder I25/U25).
+- WebFinance: Dato;Bilagsnr;Tekst;Konto;Momskode;Beløb;Modkonto.
+- Dynaccount: Dato;Bilag;Tekst;Kontonr;Momskode;Beløb;Modkonto.
+- Til Dinero Starter og gratisplaner genereres desuden en printervenlig "Tast-selv"
+  bilagsoversigt med samlelinjer pr. konto og momskode.
+
+[FR-ACC-003] Komplet 5-faneblades Excel-regnskab (Ren Free Pascal)
+1-klik eksport til multi-ark Excel-fil (SpreadsheetML .xml/.xlsx uden eksterne
+biblioteker) med indbyggede =SUM()-formler fordelt på 5 faneblade:
+(1) Resultatopgørelse (Overblik), (2) Event- & Afdelingsregnskab,
+(3) Z-rapporter & Kasseafstemning, (4) Moms- & Pantopgørelse, og
+(5) Kassekladde & Bilagsliste.
+
+[FR-ACC-004] Udlægsbilag, CSV-vareimport, Event-kloning og OIOUBL/Peppol
+- Registrering af frivillig-udlæg med foto/PDF-vedhæftning og eksport til valgt
+  regnskabssystems kassekladde.
+- 1-klik import af varekatalog fra CSV samt 1-klik kloning af tidligere event.
+- Eksport og importparser for OIOUBL 2.1 og Peppol BIS 3.0 XML e-fakturaer.
+
+[FR-NET-001] Indbygget lokal HTTP/HTTPS mobilscanner-server
+- Kører på TFPHttpServer i baggrundstråd på lokalt Wi-Fi/hotspot uden internet.
+- Understøtter lokal TLS/HTTPS med selvsigneret certifikat for kameraadgang i
+  mobilbrowsere (Safari/Chrome) samt parrings-QR med lokal IP, port, Terminal-ID
+  og engangs-sessionstoken (afviser ugyldige kald med HTTP 401).
+- Serverer en indlejret HTML5/JS mobil-webklient med 1D/2D kamerascanning og
+  1,5 sek. anti-dublet debounce.
+- Kontekstafhængig håndtering af POST /api/scan via TThreadList + TThread.Queue:
+  * scPOS: Matcher koden et bonnummer/returstregkode, åbnes returdialogen;
+    ellers tilføjes varen til kurven med lyd/visuel feedback.
+  * scCatalog: Indsætter koden direkte i aktivt SKU/stregkodefelt.
+  * scInventory: Lægger +1 til aktiv varetilgang eller statusoptælling.
+
+
+10. BRUGERGRÆNSEFLADE, TOUCH-ERGONOMI OG LAYOUTARKITEKTUR (UI / NFR)
+--------------------------------------------------------------------------------
+[UI-ARC-001] 100 % kodebaseret LCL-GUI uden .lfm-redigering og High-DPI/Retina
+- src/uMainForm.lfm må udelukkende indeholde:
+    object MainForm: TMainForm
+    end
+- Samtlige komponenter (inkl. TCustomerDisplayForm i uCustomerDisplay.pas)
+  oprettes dynamisk i kode med Self som Owner og eksplicit tildeling af Parent.
+- Faste pixelkoordinater (Left/Top) inden for vindueslayouts er forbudt; al
+  layoutstyring skal ske via Align (alTop, alBottom, alLeft, alRight, alClient),
+  Anchors, BorderSpacing og ChildSizing (bortset fra selve vinduesplaceringen
+  BoundsRect := Screen.Monitors[MonitorIndex].BoundsRect for sekundær skærm).
+- High-DPI og macOS Retina: Application.Scaled := True skal sættes i .lpr, og
+  canvas-tegning i Bon-editoren (TPaintBox) skal skaleres efter
+  GetCanvasScaleFactor / Screen.PixelsPerInch, mens fysisk 1-bit dithering til
+  termoprinter altid beregnes i printerens eksakte pixelbredde (384 eller 576 px).
+
+[UI-TCH-001] Krydsplatform Touch-knapper (Cocoa/GTK2-sikre) og touch-numpad
+- Da native TButton på macOS (Cocoa) og Linux (GTK2/Qt5) ignorerer baggrundsfarve
+  og begrænser knaphøjde, skal alle touch-knapper implementeres som ejertegnede
+  custom-knapper i uTouchControls.pas (nedarvet fra TCustomControl med OnPaint
+  og OnClick).
+- Alle interaktive knapper og faner skal have minimum 48x48 px trykflade
+  (vareknapper i POS minimum 64x64 px, betalingsknapper minimum 72 px høje) med
+  6–8 px BorderSpacing.
+- Alle grids og lister skal have minimum 44 px rækkehøjde og touch-scrollknapper.
+- Et indbygget on-screen touch-numpad (0–9, 00, ,, Slet, OK) skal være integreret
+  til kontantbeløb, delbetalinger, PIN-koder og møntoptælling.
+- Samtlige funktioner skal udløses ved enkelt tryk (OnClick) uden dobbeltklik
+  eller muse-hover.
+
+[UI-MOD-001] Skærmtilstande og fanestruktur
+- Ren Kasse-tilstand (Kiosk-mode): Aktiveres automatisk for rvVolunteer eller
+  manuelt via topbjælken; skjuler Fane 3–8 fuldstændigt og viser et rent
+  kasseapparat-layout (70 % kategorifaner + vareknapper til venstre, 30 % bon +
+  betalingsknapper til højre).
+- Demo-mode banner: Viser tydelig indikator i topbjælken med 1-klik nulstilling.
+- Fuld Administration (8 faner ved login som rvManager/rvAdmin/rvTechnician):
+  Fane 1: Kasse (POS)
+  Fane 2: Køkken & Udlevering
+  Fane 3: Varer & Opskrifter
+  Fane 4: Lager, Varetilgang & Spild
+  Fane 5: Kasseafstemning, X- & Z-rapport
+  Fane 6: Regnskab, Excel, Udlæg, Bilag & SAF-T
+  Fane 7: Bon-editor (Kassebonsdesigner)
+  Fane 8: Indstillinger & Sikkerhed — omfatter stamdata, Terminal-ID, regnskab,
+          OCES3, printer/pengeskuffe, mobilscanner-QR, brugerstyring/2FA/QR-badges
+          samt konfiguration af kundedisplay (tilstand: Fra / 2x20 VFD-LCD /
+          Sekundær skærm, COM/USB-port med auto-opdagelse, baudrate, protokol,
+          valg af OS-skærmnummer, visning af QR-kode og brugerdefineret
+          2-linjers velkomsttekst) (+ skjult Teknikermenu).
+
+[NFR-PRF-001] Ydeevne, oppetid og hukommelsessikkerhed
+- Vareopslag, bonlinje-tilføjelse og lagertræk i SQLite skal afvikles på under
+  50 ms pr. transaktion.
+- Applikationen skal kunne kompilere med Free Pascal heaptrace (-gh -gl) og
+  afslutte uden hukommelseslækager (0 unfreed memory blocks) samt bestå samtlige
+  15 automatiserede selvtests (`--selftest` exit-kode 0).
+================================================================================

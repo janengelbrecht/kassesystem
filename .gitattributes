@@ -1,0 +1,24 @@
+# Normalisér linjeskift i repository; tjek ud med platformens standard.
+* text=auto
+
+# Pascal- og Lazarus-kildefiler
+*.pas  text diff=pascal
+*.pp   text diff=pascal
+*.lpr  text diff=pascal
+*.inc  text diff=pascal
+*.lpi  text
+*.lfm  text
+*.md   text
+*.txt  text
+
+# Binære filer
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.bmp  binary
+*.res  binary
+*.p12  binary
+*.pfx  binary
+*.db   binary
+*.dll  binary
+*.exe  binary
